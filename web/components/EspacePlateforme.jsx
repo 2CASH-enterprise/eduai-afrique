@@ -371,20 +371,41 @@ const PAYS_DISPONIBLES = [
 function FormulaireDepotProgramme({ token, onDepose }) {
   const [ouvert, setOuvert] = useState(false);
   const [titre, setTitre] = useState("");
-  const [pays, setPays] = useState(PAYS_DISPONIBLES[0]);
+  const [pays, setPays] = useState("Côte d'Ivoire");
+  const [classes, setClasses] = useState([]);
+  const [matieres, setMatieres] = useState([]);
+  const [classeId, setClasseId] = useState("");
+  const [matiereId, setMatiereId] = useState("");
   const [fichier, setFichier] = useState(null);
   const [envoi, setEnvoi] = useState(false);
   const [erreur, setErreur] = useState(null);
 
+  // Classes du référentiel du pays choisi (migration 017) ; les matières sont communes.
+  useEffect(() => {
+    if (!ouvert) return;
+    apiFetch("/plateforme/referentiel", { token, params: { pays } })
+      .then((ref) => {
+        setClasses(ref.classes);
+        setMatieres(ref.matieres);
+        setClasseId("");
+      })
+      .catch((e) => setErreur(e.message));
+  }, [ouvert, pays, token]);
+
   async function soumettre(e) {
     e.preventDefault();
     if (!fichier) { setErreur("Choisissez un fichier PDF."); return; }
+    if (!classeId || !matiereId) { setErreur("Choisissez la classe et la matière."); return; }
     setEnvoi(true); setErreur(null);
     try {
       const formData = new FormData();
       formData.append("fichier", fichier);
-      await apiFetch("/plateforme/documents", { method: "POST", token, params: { titre, pays }, body: formData });
-      setTitre(""); setFichier(null); setOuvert(false);
+      await apiFetch("/plateforme/documents", {
+        method: "POST", token,
+        params: { titre, pays, matiere_id: matiereId, classe_ref_id: classeId },
+        body: formData,
+      });
+      setTitre(""); setFichier(null); setMatiereId(""); setClasseId(""); setOuvert(false);
       onDepose();
     } catch (e) { setErreur(e.message); }
     finally { setEnvoi(false); }
@@ -398,14 +419,25 @@ function FormulaireDepotProgramme({ token, onDepose }) {
     );
   }
 
+  const styleChamp = { borderColor: C.ligne, backgroundColor: C.surface, color: C.encre };
   return (
     <form onSubmit={soumettre} className="rounded-lg p-4 border space-y-2.5" style={{ borderColor: C.ligne, backgroundColor: C.fond }}>
       <BandeauErreur message={erreur} />
       <input required value={titre} onChange={(e) => setTitre(e.target.value)} placeholder="Titre (ex : Programme Maths 6ème — MINESEC)"
-        className="eduai-focus w-full rounded-lg px-3 py-2 text-sm outline-none border" style={{ borderColor: C.ligne, backgroundColor: C.surface, color: C.encre }} />
+        className="eduai-focus w-full rounded-lg px-3 py-2 text-sm outline-none border" style={styleChamp} />
       <select value={pays} onChange={(e) => setPays(e.target.value)} required
-        className="eduai-focus w-full rounded-lg px-3 py-2 text-sm outline-none border" style={{ borderColor: C.ligne, backgroundColor: C.surface, color: C.encre }}>
+        className="eduai-focus w-full rounded-lg px-3 py-2 text-sm outline-none border" style={styleChamp}>
         {PAYS_DISPONIBLES.map((p) => <option key={p} value={p}>{p}</option>)}
+      </select>
+      <select value={classeId} onChange={(e) => setClasseId(e.target.value)} required
+        className="eduai-focus w-full rounded-lg px-3 py-2 text-sm outline-none border" style={styleChamp}>
+        <option value="">{classes.length ? "Classe…" : "Aucune classe configurée pour ce pays"}</option>
+        {classes.map((c) => <option key={c.id} value={c.id}>{c.nom}</option>)}
+      </select>
+      <select value={matiereId} onChange={(e) => setMatiereId(e.target.value)} required
+        className="eduai-focus w-full rounded-lg px-3 py-2 text-sm outline-none border" style={styleChamp}>
+        <option value="">Matière…</option>
+        {matieres.map((m) => <option key={m.id} value={m.id}>{m.nom}</option>)}
       </select>
       <label className="eduai-focus flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium border cursor-pointer w-fit" style={{ borderColor: C.ligne, color: C.encre, backgroundColor: C.surface }}>
         <Upload size={12} />{fichier ? fichier.name : "Choisir un PDF"}
@@ -430,8 +462,8 @@ function FormulaireImportMasse({ token, onImporte }) {
 
   function parserLignes() {
     return texte.split("\n").map((l) => l.trim()).filter(Boolean).map((ligne) => {
-      const [titre, url, matiere, pays] = ligne.split(";").map((c) => c.trim());
-      return { titre, url, matiere, pays };
+      const [titre, url, matiere, pays, classe] = ligne.split(";").map((c) => c.trim());
+      return { titre, url, matiere, pays, classe: classe || null };
     });
   }
 
@@ -441,7 +473,7 @@ function FormulaireImportMasse({ token, onImporte }) {
     try {
       const documents = parserLignes();
       if (documents.some((d) => !d.titre || !d.url || !d.matiere || !d.pays)) {
-        setErreur("Chaque ligne doit avoir 4 champs séparés par des point-virgules : titre;url;matière;pays");
+        setErreur("Chaque ligne doit avoir au moins 4 champs séparés par des point-virgules : titre;url;matière;pays (puis classe, facultatif)");
         return;
       }
       const resultat = await apiFetch("/plateforme/documents/import", { method: "POST", token, body: { documents } });
@@ -463,10 +495,11 @@ function FormulaireImportMasse({ token, onImporte }) {
     <form onSubmit={soumettre} className="rounded-lg p-4 border space-y-2.5" style={{ borderColor: C.ligne, backgroundColor: C.fond }}>
       <BandeauErreur message={erreur} />
       <p className="text-xs" style={{ color: C.encreDoux }}>
-        Une ligne par document, format : <span className="eduai-mono">titre;url;matière;pays</span>
+        Une ligne par document, format : <span className="eduai-mono">titre;url;matière;pays;classe</span>
+        {" "}(classe facultative : 6e, 5e, 4e, 3e, 2nde, 1ere ou tle)
       </p>
       <textarea required value={texte} onChange={(e) => setTexte(e.target.value)} rows={6}
-        placeholder={"Programme Maths 6ème CI;https://exemple.gouv.ci/maths6e.pdf;Mathématiques;Côte d'Ivoire\nProgramme SVT 5ème CI;https://exemple.gouv.ci/svt5e.pdf;SVT;Côte d'Ivoire"}
+        placeholder={"Programme Maths 6ème CI;https://exemple.gouv.ci/maths6e.pdf;Mathématiques;Côte d'Ivoire;6e\nProgramme SVT 5ème CI;https://exemple.gouv.ci/svt5e.pdf;SVT;Côte d'Ivoire;5e"}
         className="eduai-focus eduai-mono w-full rounded-lg px-3 py-2 text-xs outline-none border" style={{ borderColor: C.ligne, backgroundColor: C.surface, color: C.encre }} />
       <div className="flex gap-2 pt-1">
         <button type="submit" disabled={envoi} className="eduai-focus rounded-lg px-3.5 py-2 text-xs font-semibold disabled:opacity-60" style={{ backgroundColor: C.encre, color: C.surface }}>
@@ -509,6 +542,17 @@ function EcranDocuments({ token }) {
 
   useEffect(() => { charger(); }, [charger]);
 
+  const [rapportClassement, setRapportClassement] = useState(null);
+
+  async function classerAutomatiquement() {
+    setErreur(null);
+    try {
+      const rapport = await apiFetch("/plateforme/documents/classer-automatiquement", { method: "POST", token });
+      setRapportClassement(rapport);
+      charger();
+    } catch (e) { setErreur(e.message); }
+  }
+
   async function supprimer(id) {
     try {
       await apiFetch(`/plateforme/documents/${id}`, { method: "DELETE", token });
@@ -531,7 +575,21 @@ function EcranDocuments({ token }) {
         <div className="flex items-center flex-wrap gap-y-2">
           <FormulaireDepotProgramme token={token} onDepose={charger} />
           <FormulaireImportMasse token={token} onImporte={charger} />
+          <button onClick={classerAutomatiquement} className="eduai-focus flex items-center gap-1.5 text-xs font-medium ml-4" style={{ color: C.accentFonce }}>
+            Classer les documents sans classe (d'après leur titre)
+          </button>
         </div>
+        {rapportClassement && (
+          <div className="rounded-lg p-3 mt-3 text-xs" style={{ backgroundColor: C.fond, border: `1px solid ${C.ligne}`, color: C.encre }}>
+            <p className="font-semibold">{rapportClassement.nombre_classes} document{rapportClassement.nombre_classes > 1 ? "s" : ""} classé{rapportClassement.nombre_classes > 1 ? "s" : ""}.</p>
+            {rapportClassement.sans_correspondance.length > 0 && (
+              <>
+                <p className="mt-1" style={{ color: C.encreDoux }}>Classe non reconnue dans le titre (à renseigner à la main) :</p>
+                {rapportClassement.sans_correspondance.map((t, i) => <p key={i} style={{ color: C.rouge }}>• {t}</p>)}
+              </>
+            )}
+          </div>
+        )}
 
         {chargement ? <Chargement /> : (
           <div className="space-y-2 mt-5">
@@ -542,7 +600,8 @@ function EcranDocuments({ token }) {
                   <div className="min-w-0">
                     <p className="text-sm font-medium truncate" style={{ color: C.encre }}>{d.titre}</p>
                     <p className="text-xs" style={{ color: C.encreAttenue }}>
-                      {d.pays ? `${d.pays} · ` : ""}{[d.niveau, d.matiere].filter(Boolean).join(" · ") || "Niveau/matière non précisés"}
+                      {d.pays ? `${d.pays} · ` : ""}{[d.classe, d.matiere].filter(Boolean).join(" · ") || "Classe/matière non précisées"}
+                      {!d.classe && d.matiere ? " · classe à renseigner" : ""}{d.classe && !d.matiere ? " · matière à renseigner" : ""}
                       {d.nombre_pages ? ` · ${d.nombre_pages} page${d.nombre_pages > 1 ? "s" : ""}` : ""}
                     </p>
                   </div>

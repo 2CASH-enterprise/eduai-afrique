@@ -240,6 +240,7 @@ def rechercher_passages_pertinents(cur, requete_embedding: list[float],
                                      etablissement_id: str | None = None,
                                      utilisateur_id_demandeur: str | None = None,
                                      pays: str | None = None,
+                                     classe_ref_id: str | None = None,
                                      k: int = 5, seuil_similarite: float = SEUIL_SIMILARITE_MINIMUM) -> list[str]:
     """Fonction de récupération RAG — PAS un endpoint public. Combine trois
     sources selon les règles de partage retenues :
@@ -249,6 +250,8 @@ def rechercher_passages_pertinents(cur, requete_embedding: list[float],
       - notes_cours de l'établissement du demandeur : seulement si le
         demandeur en est l'auteur, OU si le document a été explicitement
         partagé avec lui (table documents_partages)
+    classe_ref_id (référentiel de la plateforme, migration 017) est le filtre
+    de classe du moteur Oskar V2 ; niveau_id reste celui du module Enseignant.
     Ne renvoie jamais le document dans son ensemble ni son origine —
     uniquement le texte des passages, pour usage interne au prompt.
     """
@@ -260,6 +263,7 @@ def rechercher_passages_pertinents(cur, requete_embedding: list[float],
         WHERE d.statut = 'indexe'
           AND (%s::uuid IS NULL OR d.niveau_id = %s::uuid)
           AND (%s::uuid IS NULL OR d.matiere_id = %s::uuid)
+          AND (%s::uuid IS NULL OR d.classe_ref_id = %s::uuid)
           AND (
                 (d.etablissement_id IS NULL AND (%s::text IS NULL OR d.pays = %s::text))
                 OR (
@@ -278,7 +282,7 @@ def rechercher_passages_pertinents(cur, requete_embedding: list[float],
         ORDER BY p.embedding <=> %s::vector
         LIMIT %s
         """,
-        (niveau_id, niveau_id, matiere_id, matiere_id,
+        (niveau_id, niveau_id, matiere_id, matiere_id, classe_ref_id, classe_ref_id,
          pays, pays,
          etablissement_id, utilisateur_id_demandeur, utilisateur_id_demandeur,
          vers_pgvector(requete_embedding), seuil_similarite,

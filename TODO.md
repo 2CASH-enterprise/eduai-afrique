@@ -258,6 +258,53 @@ de formule (upgrade/downgrade — qui déclenche ça, l'Admin Plateforme ?).
 
 ---
 
+## 26. Oskar V2 — réorientation « soutien scolaire sur WhatsApp » (27/11/2026)
+
+**Spécification complète : `docs/SPEC_OSKAR_V2.md`** (v0.3). Les trois choix
+MVP sont confirmés (dossier noyau par chapitre ; correction photo au pilote
+avec transcription confirmée et note indicative ; appareil autorisé, 2 max).
+
+Découpage en lots : A référentiel et corpus · B moteur de dossier (sans
+WhatsApp) · C espace élève/parent web · D WhatsApp (après HTTPS et réponse
+Meta) · E correction photo, remédiation, bilan parent, Mobile Money, pilote.
+
+**Lot A — ✅ FAIT le 27/11 (backend + écran Documents)**
+- Migration 017 : `classes_referentiel` (par pays, codes génériques 6e…tle,
+  séries du lycée à confirmer pays par pays), `documents_pedagogiques.
+  classe_ref_id`, `config_matieres_pays` (rang 1-5, actif), `chapitres`,
+  vue `v_matieres_offertes` (active ET programme indexé), matière Technologie.
+- Raison : la table `niveaux` est propre à chaque établissement, un programme
+  officiel ne peut pas s'y rattacher (c'est pourquoi les imports n'avaient
+  aucun niveau).
+- API (`routers/referentiel.py`) : référentiel, grille (échange de rangs),
+  matières offertes, chapitres (import relu par un humain), `PATCH
+  /plateforme/documents/{id}` (classer sans ré-indexer), classement
+  automatique par titre (ne devine jamais en cas de doute).
+- Dépôt manuel : classe et matière **obligatoires** ; import en masse :
+  5e champ facultatif (classe). Filtre `classe_ref_id` ajouté à la recherche RAG.
+- Test : `api/test_referentiel.py`.
+
+**À constater en production après déploiement**
+- Lancer « Classer les documents sans classe » puis traiter à la main la liste
+  des titres non reconnus (dont le document ivoirien sans matière).
+- Pas besoin de ré-importer les 88 programmes : on les classe en place.
+
+**Reste du lot A (non fait)**
+- Écran Admin pour la grille et les chapitres (l'API existe).
+- Extraction automatique des chapitres depuis les programmes indexés.
+- Corpus Cameroun (dépôt manuel).
+
+**Constat à vérifier (module Enseignant, non modifié)** : pour une classe
+d'établissement, la recherche RAG filtre sur `niveau_id` (propre à
+l'établissement) alors que les programmes officiels n'en ont pas : ils
+seraient donc écartés. Les enseignants indépendants ne sont pas concernés.
+
+**Prérequis externes** : domaine + HTTPS (point 10) ; réponse formelle de
+Meta sur la clause « AI Providers » (réponse reçue le 27/11, non
+contraignante) ; CGU/confidentialité mineurs ; déclaration ARTCI.
+
+---
+
 ## 25. Monitoring des bugs — ✅ FAIT le 06/08
 
 **Discuté et cadré le 06/08**, suite à un vrai incident (plantage React

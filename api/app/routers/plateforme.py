@@ -31,24 +31,39 @@ def _generer_mot_de_passe_provisoire() -> str:
 async def deposer_programme_officiel(
     titre: str,
     pays: str,
-    niveau_id: str | None = None,
-    matiere_id: str | None = None,
+    matiere_id: str,
+    classe_ref_id: str,
     fichier: UploadFile = File(...),
     admin: AdminPlateformeConnecte = Depends(get_admin_plateforme_connecte),
 ):
+    """Matière et classe (référentiel de la plateforme, migration 017) sont
+    obligatoires : un programme sans elles ne serait jamais proposé aux
+    parents. L'ancien paramètre niveau_id (propre à un établissement) n'a
+    pas de sens pour un programme officiel et n'est plus accepté."""
     contenu = await fichier.read()
     if not contenu.startswith(b"%PDF-"):
         raise HTTPException(status_code=422, detail="Fichier invalide — un PDF est attendu")
+
+    with get_cursor() as cur:
+        cur.execute("SELECT 1 FROM matieres WHERE id = %s", (matiere_id,))
+        if cur.fetchone() is None:
+            raise HTTPException(status_code=422, detail="Matière inconnue")
+        cur.execute("SELECT pays FROM classes_referentiel WHERE id = %s", (classe_ref_id,))
+        ligne_classe = cur.fetchone()
+        if ligne_classe is None:
+            raise HTTPException(status_code=422, detail="Classe inconnue")
+        if ligne_classe[0] != pays:
+            raise HTTPException(status_code=422, detail=f"Cette classe appartient à {ligne_classe[0]}, pas à {pays}")
 
     with get_cursor(commit=True) as cur:
         cur.execute(
             """
             INSERT INTO documents_pedagogiques
-                (etablissement_id, depose_par_id, type_document, niveau_id, matiere_id, titre, pays, statut)
+                (etablissement_id, depose_par_id, type_document, classe_ref_id, matiere_id, titre, pays, statut)
             VALUES (NULL, %s, 'programme_officiel', %s, %s, %s, %s, 'en_traitement')
             RETURNING id
             """,
-            (admin.id, niveau_id, matiere_id, titre, pays),
+            (admin.id, classe_ref_id, matiere_id, titre, pays),
         )
         document_id = cur.fetchone()[0]
 
@@ -58,9 +73,10 @@ async def deposer_programme_officiel(
         cur.execute(
             """
             SELECT d.id, d.type_document, d.pays, n.nom, m.nom, d.titre, d.nombre_pages, d.statut, d.erreur_traitement,
-                   (SELECT COUNT(*) FROM passages_documents p WHERE p.document_id = d.id)
+                   (SELECT COUNT(*) FROM passages_documents p WHERE p.document_id = d.id), cr.nom
             FROM documents_pedagogiques d
             LEFT JOIN niveaux n ON n.id = d.niveau_id
+            LEFT JOIN classes_referentiel cr ON cr.id = d.classe_ref_id
             LEFT JOIN matieres m ON m.id = d.matiere_id
             WHERE d.id = %s
             """,
@@ -68,8 +84,8 @@ async def deposer_programme_officiel(
         )
         row = cur.fetchone()
 
-    id_, type_doc, pays_doc, niveau, matiere, titre_, nb_pages, statut, erreur, nb_passages = row
-    return DocumentPedagogique(id=str(id_), type_document=type_doc, pays=pays_doc, niveau=niveau, matiere=matiere,
+    id_, type_doc, pays_doc, niveau, matiere, titre_, nb_pages, statut, erreur, nb_passages, classe_nom = row
+    return DocumentPedagogique(id=str(id_), type_document=type_doc, pays=pays_doc, classe=classe_nom, niveau=niveau, matiere=matiere,
                                  titre=titre_, nombre_pages=nb_pages, statut=statut,
                                  erreur_traitement=erreur, nombre_passages=nb_passages)
 
@@ -80,18 +96,19 @@ def lister_programmes_officiels(admin: AdminPlateformeConnecte = Depends(get_adm
         cur.execute(
             """
             SELECT d.id, d.type_document, d.pays, n.nom, m.nom, d.titre, d.nombre_pages, d.statut, d.erreur_traitement,
-                   (SELECT COUNT(*) FROM passages_documents p WHERE p.document_id = d.id)
+                   (SELECT COUNT(*) FROM passages_documents p WHERE p.document_id = d.id), cr.nom
             FROM documents_pedagogiques d
             LEFT JOIN niveaux n ON n.id = d.niveau_id
+            LEFT JOIN classes_referentiel cr ON cr.id = d.classe_ref_id
             LEFT JOIN matieres m ON m.id = d.matiere_id
             WHERE d.type_document = 'programme_officiel'
             ORDER BY d.created_at DESC
             """
         )
         lignes = cur.fetchall()
-    return [DocumentPedagogique(id=str(id_), type_document=t, pays=pays_doc, niveau=n, matiere=m, titre=titre,
+    return [DocumentPedagogique(id=str(id_), type_document=t, pays=pays_doc, classe=cl, niveau=n, matiere=m, titre=titre,
                                   nombre_pages=np, statut=s, erreur_traitement=e, nombre_passages=npass)
-            for id_, t, pays_doc, n, m, titre, np, s, e, npass in lignes]
+            for id_, t, pays_doc, n, m, titre, np, s, e, npass, cl in lignes]
 
 
 @router.delete("/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -147,6 +164,8 @@ def importer_documents_en_masse(payload: DemandeImportDocuments, admin: AdminPla
     with get_cursor() as cur:
         cur.execute("SELECT id, nom FROM matieres")
         matieres_par_nom = {nom.lower(): str(id_) for id_, nom in cur.fetchall()}
+        cur.execute("SELECT pays, code, id FROM classes_referentiel")
+        classes_par_pays_code = {(p, c.lower()): str(i) for p, c, i in cur.fetchall()}
 
     for ligne in payload.documents:
         matiere_id = matieres_par_nom.get(ligne.matiere.lower())
@@ -154,6 +173,15 @@ def importer_documents_en_masse(payload: DemandeImportDocuments, admin: AdminPla
             resultats.append(ResultatLigneImportDocument(
                 titre=ligne.titre, statut="erreur", erreur=f"Matière inconnue : « {ligne.matiere} »"))
             continue
+
+        classe_ref_id = None
+        if ligne.classe:
+            classe_ref_id = classes_par_pays_code.get((ligne.pays, ligne.classe.strip().lower()))
+            if classe_ref_id is None:
+                resultats.append(ResultatLigneImportDocument(
+                    titre=ligne.titre, statut="erreur",
+                    erreur=f"Classe inconnue pour {ligne.pays} : « {ligne.classe} » (codes : 6e, 5e, 4e, 3e, 2nde, 1ere, tle)"))
+                continue
 
         try:
             # Certains serveurs (ex : sites d'établissements scolaires)
@@ -172,11 +200,11 @@ def importer_documents_en_masse(payload: DemandeImportDocuments, admin: AdminPla
                 cur.execute(
                     """
                     INSERT INTO documents_pedagogiques
-                        (etablissement_id, depose_par_id, type_document, matiere_id, titre, pays, statut)
-                    VALUES (NULL, %s, 'programme_officiel', %s, %s, %s, 'en_traitement')
+                        (etablissement_id, depose_par_id, type_document, matiere_id, classe_ref_id, titre, pays, statut)
+                    VALUES (NULL, %s, 'programme_officiel', %s, %s, %s, %s, 'en_traitement')
                     RETURNING id
                     """,
-                    (admin.id, matiere_id, ligne.titre, ligne.pays),
+                    (admin.id, matiere_id, classe_ref_id, ligne.titre, ligne.pays),
                 )
                 document_id = cur.fetchone()[0]
 

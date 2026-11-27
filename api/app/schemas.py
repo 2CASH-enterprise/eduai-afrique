@@ -552,6 +552,7 @@ class DocumentPedagogique(BaseModel):
     id: str
     type_document: str
     pays: str | None = None
+    classe: str | None = None  # libellé de la classe du référentiel (Oskar V2), si renseignée
     niveau: str | None
     matiere: str | None
     titre: str
@@ -681,6 +682,7 @@ class LigneImportDocument(BaseModel):
     url: str
     matiere: str  # nom, ex : "Mathématiques" — résolu en matiere_id côté serveur
     pays: str
+    classe: str | None = None  # code du référentiel ('6e', '3e', '2nde', '1ere', 'tle') — optionnel
 
 
 class DemandeImportDocuments(BaseModel):
@@ -776,3 +778,83 @@ class ExerciceGenereLibre(BaseModel):
 
 class ModificationExerciceGenereLibre(BaseModel):
     statut: str  # 'valide' | 'rejete'
+
+
+# ---------------------------------------------------------------------------
+# Référentiel scolaire (Oskar V2, lot A) — voir migration 017
+# ---------------------------------------------------------------------------
+
+class ClasseReferentiel(BaseModel):
+    id: str
+    pays: str
+    code: str
+    nom: str
+    cycle: str
+    ordre: int
+
+
+class MatiereRef(BaseModel):
+    id: str
+    nom: str
+
+
+class ConfigMatierePays(BaseModel):
+    pays: str
+    classe_ref_id: str
+    classe_nom: str
+    matiere_id: str
+    matiere_nom: str
+    rang_priorite: int
+    actif: bool
+    programme_disponible: bool  # calculé : programme officiel indexé pour (pays, classe, matière)
+
+
+class ModificationConfigMatiere(BaseModel):
+    classe_ref_id: str
+    matiere_id: str
+    rang_priorite: int = Field(ge=1, le=5)
+    actif: bool = True
+
+
+class Referentiel(BaseModel):
+    classes: list[ClasseReferentiel]
+    matieres: list[MatiereRef]
+    config: list[ConfigMatierePays]
+
+
+class MatiereOfferte(BaseModel):
+    classe_ref_id: str
+    classe_nom: str
+    matiere_id: str
+    matiere_nom: str
+    rang_priorite: int
+
+
+class ChapitreIn(BaseModel):
+    titre: str
+    ordre: int | None = None
+
+
+class ImportChapitres(BaseModel):
+    classe_ref_id: str
+    matiere_id: str
+    chapitres: list[ChapitreIn]
+
+
+class Chapitre(BaseModel):
+    id: str
+    pays: str
+    classe_ref_id: str
+    matiere_id: str
+    ordre: int
+    titre: str
+
+
+class ModificationDocument(BaseModel):
+    matiere_id: str | None = None
+    classe_ref_id: str | None = None
+
+
+class RapportClassementAuto(BaseModel):
+    nombre_classes: int
+    sans_correspondance: list[str]

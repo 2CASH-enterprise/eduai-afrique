@@ -164,6 +164,7 @@ function BarreNav({ vue, setVue, onDeconnexion }) {
     { id: "pays", label: "Pays" },
     { id: "modules", label: "Modules" },
     { id: "enseignants", label: "Enseignants" },
+    { id: "monitoring", label: "Monitoring" },
   ];
   return (
     <div className="sticky top-0 z-10 px-4 sm:px-8 py-3.5 flex items-center justify-between border-b flex-wrap gap-y-2"
@@ -368,20 +369,41 @@ const PAYS_DISPONIBLES = [
 function FormulaireDepotProgramme({ token, onDepose }) {
   const [ouvert, setOuvert] = useState(false);
   const [titre, setTitre] = useState("");
-  const [pays, setPays] = useState(PAYS_DISPONIBLES[0]);
+  const [pays, setPays] = useState("Côte d'Ivoire");
+  const [classes, setClasses] = useState([]);
+  const [matieres, setMatieres] = useState([]);
+  const [classeId, setClasseId] = useState("");
+  const [matiereId, setMatiereId] = useState("");
   const [fichier, setFichier] = useState(null);
   const [envoi, setEnvoi] = useState(false);
   const [erreur, setErreur] = useState(null);
 
+  // Classes du référentiel du pays choisi (migration 017) ; les matières sont communes.
+  useEffect(() => {
+    if (!ouvert) return;
+    apiFetch("/plateforme/referentiel", { token, params: { pays } })
+      .then((ref) => {
+        setClasses(ref.classes);
+        setMatieres(ref.matieres);
+        setClasseId("");
+      })
+      .catch((e) => setErreur(e.message));
+  }, [ouvert, pays, token]);
+
   async function soumettre(e) {
     e.preventDefault();
     if (!fichier) { setErreur("Choisissez un fichier PDF."); return; }
+    if (!classeId || !matiereId) { setErreur("Choisissez la classe et la matière."); return; }
     setEnvoi(true); setErreur(null);
     try {
       const formData = new FormData();
       formData.append("fichier", fichier);
-      await apiFetch("/plateforme/documents", { method: "POST", token, params: { titre, pays }, body: formData });
-      setTitre(""); setFichier(null); setOuvert(false);
+      await apiFetch("/plateforme/documents", {
+        method: "POST", token,
+        params: { titre, pays, matiere_id: matiereId, classe_ref_id: classeId },
+        body: formData,
+      });
+      setTitre(""); setFichier(null); setMatiereId(""); setClasseId(""); setOuvert(false);
       onDepose();
     } catch (e) { setErreur(e.message); }
     finally { setEnvoi(false); }
@@ -395,14 +417,25 @@ function FormulaireDepotProgramme({ token, onDepose }) {
     );
   }
 
+  const styleChamp = { borderColor: C.ligne, backgroundColor: C.surface, color: C.encre };
   return (
     <form onSubmit={soumettre} className="rounded-lg p-4 border space-y-2.5" style={{ borderColor: C.ligne, backgroundColor: C.fond }}>
       <BandeauErreur message={erreur} />
       <input required value={titre} onChange={(e) => setTitre(e.target.value)} placeholder="Titre (ex : Programme Maths 6ème — MINESEC)"
-        className="eduai-focus w-full rounded-lg px-3 py-2 text-sm outline-none border" style={{ borderColor: C.ligne, backgroundColor: C.surface, color: C.encre }} />
+        className="eduai-focus w-full rounded-lg px-3 py-2 text-sm outline-none border" style={styleChamp} />
       <select value={pays} onChange={(e) => setPays(e.target.value)} required
-        className="eduai-focus w-full rounded-lg px-3 py-2 text-sm outline-none border" style={{ borderColor: C.ligne, backgroundColor: C.surface, color: C.encre }}>
+        className="eduai-focus w-full rounded-lg px-3 py-2 text-sm outline-none border" style={styleChamp}>
         {PAYS_DISPONIBLES.map((p) => <option key={p} value={p}>{p}</option>)}
+      </select>
+      <select value={classeId} onChange={(e) => setClasseId(e.target.value)} required
+        className="eduai-focus w-full rounded-lg px-3 py-2 text-sm outline-none border" style={styleChamp}>
+        <option value="">{classes.length ? "Classe…" : "Aucune classe configurée pour ce pays"}</option>
+        {classes.map((c) => <option key={c.id} value={c.id}>{c.nom}</option>)}
+      </select>
+      <select value={matiereId} onChange={(e) => setMatiereId(e.target.value)} required
+        className="eduai-focus w-full rounded-lg px-3 py-2 text-sm outline-none border" style={styleChamp}>
+        <option value="">Matière…</option>
+        {matieres.map((m) => <option key={m.id} value={m.id}>{m.nom}</option>)}
       </select>
       <label className="eduai-focus flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium border cursor-pointer w-fit" style={{ borderColor: C.ligne, color: C.encre, backgroundColor: C.surface }}>
         <Upload size={12} />{fichier ? fichier.name : "Choisir un PDF"}
@@ -427,8 +460,8 @@ function FormulaireImportMasse({ token, onImporte }) {
 
   function parserLignes() {
     return texte.split("\n").map((l) => l.trim()).filter(Boolean).map((ligne) => {
-      const [titre, url, matiere, pays] = ligne.split(";").map((c) => c.trim());
-      return { titre, url, matiere, pays };
+      const [titre, url, matiere, pays, classe] = ligne.split(";").map((c) => c.trim());
+      return { titre, url, matiere, pays, classe: classe || null };
     });
   }
 
@@ -438,7 +471,7 @@ function FormulaireImportMasse({ token, onImporte }) {
     try {
       const documents = parserLignes();
       if (documents.some((d) => !d.titre || !d.url || !d.matiere || !d.pays)) {
-        setErreur("Chaque ligne doit avoir 4 champs séparés par des point-virgules : titre;url;matière;pays");
+        setErreur("Chaque ligne doit avoir au moins 4 champs séparés par des point-virgules : titre;url;matière;pays (puis classe, facultatif)");
         return;
       }
       const resultat = await apiFetch("/plateforme/documents/import", { method: "POST", token, body: { documents } });
@@ -460,10 +493,11 @@ function FormulaireImportMasse({ token, onImporte }) {
     <form onSubmit={soumettre} className="rounded-lg p-4 border space-y-2.5" style={{ borderColor: C.ligne, backgroundColor: C.fond }}>
       <BandeauErreur message={erreur} />
       <p className="text-xs" style={{ color: C.encreDoux }}>
-        Une ligne par document, format : <span className="eduai-mono">titre;url;matière;pays</span>
+        Une ligne par document, format : <span className="eduai-mono">titre;url;matière;pays;classe</span>
+        {" "}(classe facultative : 6e, 5e, 4e, 3e, 2nde, 1ere ou tle)
       </p>
       <textarea required value={texte} onChange={(e) => setTexte(e.target.value)} rows={6}
-        placeholder={"Programme Maths 6ème CI;https://exemple.gouv.ci/maths6e.pdf;Mathématiques;Côte d'Ivoire\nProgramme SVT 5ème CI;https://exemple.gouv.ci/svt5e.pdf;SVT;Côte d'Ivoire"}
+        placeholder={"Programme Maths 6ème CI;https://exemple.gouv.ci/maths6e.pdf;Mathématiques;Côte d'Ivoire;6e\nProgramme SVT 5ème CI;https://exemple.gouv.ci/svt5e.pdf;SVT;Côte d'Ivoire;5e"}
         className="eduai-focus eduai-mono w-full rounded-lg px-3 py-2 text-xs outline-none border" style={{ borderColor: C.ligne, backgroundColor: C.surface, color: C.encre }} />
       <div className="flex gap-2 pt-1">
         <button type="submit" disabled={envoi} className="eduai-focus rounded-lg px-3.5 py-2 text-xs font-semibold disabled:opacity-60" style={{ backgroundColor: C.encre, color: C.surface }}>
@@ -506,6 +540,17 @@ function EcranDocuments({ token }) {
 
   useEffect(() => { charger(); }, [charger]);
 
+  const [rapportClassement, setRapportClassement] = useState(null);
+
+  async function classerAutomatiquement() {
+    setErreur(null);
+    try {
+      const rapport = await apiFetch("/plateforme/documents/classer-automatiquement", { method: "POST", token });
+      setRapportClassement(rapport);
+      charger();
+    } catch (e) { setErreur(e.message); }
+  }
+
   async function supprimer(id) {
     try {
       await apiFetch(`/plateforme/documents/${id}`, { method: "DELETE", token });
@@ -528,7 +573,21 @@ function EcranDocuments({ token }) {
         <div className="flex items-center flex-wrap gap-y-2">
           <FormulaireDepotProgramme token={token} onDepose={charger} />
           <FormulaireImportMasse token={token} onImporte={charger} />
+          <button onClick={classerAutomatiquement} className="eduai-focus flex items-center gap-1.5 text-xs font-medium ml-4" style={{ color: C.accentFonce }}>
+            Classer les documents sans classe (d'après leur titre)
+          </button>
         </div>
+        {rapportClassement && (
+          <div className="rounded-lg p-3 mt-3 text-xs" style={{ backgroundColor: C.fond, border: `1px solid ${C.ligne}`, color: C.encre }}>
+            <p className="font-semibold">{rapportClassement.nombre_classes} document{rapportClassement.nombre_classes > 1 ? "s" : ""} classé{rapportClassement.nombre_classes > 1 ? "s" : ""}.</p>
+            {rapportClassement.sans_correspondance.length > 0 && (
+              <>
+                <p className="mt-1" style={{ color: C.encreDoux }}>Classe non reconnue dans le titre (à renseigner à la main) :</p>
+                {rapportClassement.sans_correspondance.map((t, i) => <p key={i} style={{ color: C.rouge }}>• {t}</p>)}
+              </>
+            )}
+          </div>
+        )}
 
         {chargement ? <Chargement /> : (
           <div className="space-y-2 mt-5">
@@ -539,7 +598,8 @@ function EcranDocuments({ token }) {
                   <div className="min-w-0">
                     <p className="text-sm font-medium truncate" style={{ color: C.encre }}>{d.titre}</p>
                     <p className="text-xs" style={{ color: C.encreAttenue }}>
-                      {d.pays ? `${d.pays} · ` : ""}{[d.niveau, d.matiere].filter(Boolean).join(" · ") || "Niveau/matière non précisés"}
+                      {d.pays ? `${d.pays} · ` : ""}{[d.classe, d.matiere].filter(Boolean).join(" · ") || "Classe/matière non précisées"}
+                      {!d.classe && d.matiere ? " · classe à renseigner" : ""}{d.classe && !d.matiere ? " · matière à renseigner" : ""}
                       {d.nombre_pages ? ` · ${d.nombre_pages} page${d.nombre_pages > 1 ? "s" : ""}` : ""}
                     </p>
                   </div>
@@ -845,6 +905,99 @@ function EcranEnseignants({ token }) {
   );
 }
 
+const LABELS_TYPE_ERREUR = {
+  generation_ia: "Génération IA",
+  plantage_navigateur: "Plantage navigateur",
+  indexation_document: "Document mal indexé",
+  autre: "Autre",
+};
+const COULEURS_TYPE_ERREUR = {
+  generation_ia: { bg: "#FBE7E7", fg: "#A32D2D" },
+  plantage_navigateur: { bg: "#F5EBD8", fg: "#B0813A" },
+  indexation_document: { bg: "#E7E2D6", fg: "#5B6472" },
+  autre: { bg: "#E7E2D6", fg: "#5B6472" },
+};
+
+function EcranMonitoring({ token }) {
+  const [erreurs, setErreurs] = useState([]);
+  const [chargement, setChargement] = useState(true);
+  const [erreurChargement, setErreurChargement] = useState(null);
+  const [filtre, setFiltre] = useState("tous");
+  const [ouvert, setOuvert] = useState(null);
+
+  const charger = useCallback(() => {
+    setChargement(true); setErreurChargement(null);
+    apiFetch("/plateforme/erreurs", { token }).then(setErreurs).catch((e) => setErreurChargement(e.message)).finally(() => setChargement(false));
+  }, [token]);
+
+  useEffect(() => { charger(); }, [charger]);
+
+  const compteurs = erreurs.reduce((acc, e) => { acc[e.type_erreur] = (acc[e.type_erreur] || 0) + 1; return acc; }, {});
+  const lignesAffichees = filtre === "tous" ? erreurs : erreurs.filter((e) => e.type_erreur === filtre);
+
+  return (
+    <div className="max-w-3xl mx-auto px-4 sm:px-8 py-10 eduai-fade-in">
+      <div className="flex items-center justify-between mb-6">
+        <div>
+          <h1 className="eduai-display text-3xl mb-1" style={{ color: C.encre }}>Monitoring</h1>
+          <p className="text-sm" style={{ color: C.encreDoux }}>{erreurs.length} événement{erreurs.length !== 1 ? "s" : ""} récent{erreurs.length !== 1 ? "s" : ""} (200 derniers, tous types confondus).</p>
+        </div>
+        <button onClick={charger} className="eduai-focus rounded-lg px-3 py-1.5 text-xs font-medium border" style={{ borderColor: C.ligne, color: C.encreDoux }}>
+          Actualiser
+        </button>
+      </div>
+
+      <div className="flex gap-2 mb-6 flex-wrap">
+        {["tous", "generation_ia", "plantage_navigateur", "indexation_document"].map((f) => (
+          <button key={f} onClick={() => setFiltre(f)}
+            className="eduai-focus rounded-full px-3 py-1.5 text-xs font-medium border"
+            style={filtre === f ? { backgroundColor: C.encre, color: C.surface, borderColor: C.encre } : { borderColor: C.ligne, color: C.encreDoux }}>
+            {f === "tous" ? `Tous (${erreurs.length})` : `${LABELS_TYPE_ERREUR[f]} (${compteurs[f] || 0})`}
+          </button>
+        ))}
+      </div>
+
+      <BandeauErreur message={erreurChargement} />
+
+      {chargement ? <Chargement /> : (
+        <div className="space-y-2">
+          {lignesAffichees.map((e) => {
+            const couleur = COULEURS_TYPE_ERREUR[e.type_erreur] || COULEURS_TYPE_ERREUR.autre;
+            const estOuvert = ouvert === e.id;
+            return (
+              <div key={e.id} className="rounded-xl border overflow-hidden" style={{ backgroundColor: C.surface, borderColor: C.ligne }}>
+                <button onClick={() => setOuvert(estOuvert ? null : e.id)} className="eduai-focus w-full flex items-start justify-between gap-3 px-4 py-3 text-left">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 mb-1">
+                      <span className="eduai-mono text-[10px] px-2 py-0.5 rounded-full flex-shrink-0" style={{ backgroundColor: couleur.bg, color: couleur.fg }}>
+                        {LABELS_TYPE_ERREUR[e.type_erreur] || e.type_erreur}
+                      </span>
+                      <span className="text-[11px]" style={{ color: C.encreAttenue }}>
+                        {new Date(e.created_at).toLocaleString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+                      </span>
+                    </div>
+                    <p className="text-sm truncate" style={{ color: C.encre }}>{e.message}</p>
+                  </div>
+                </button>
+                {estOuvert && e.contexte && (
+                  <div className="px-4 pb-3.5 pt-1 border-t" style={{ borderColor: C.ligne }}>
+                    <pre className="text-[11px] whitespace-pre-wrap eduai-mono" style={{ color: C.encreDoux }}>
+                      {JSON.stringify(e.contexte, null, 2)}
+                    </pre>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {lignesAffichees.length === 0 && (
+            <p className="text-sm text-center py-8" style={{ color: C.encreDoux }}>Aucun événement dans cette catégorie — tout va bien.</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function App() {
   const [token, setToken] = useState(null);
   const [connexionEnCours, setConnexionEnCours] = useState(false);
@@ -879,6 +1032,7 @@ export default function App() {
           {vue === "pays" && <EcranPays token={token} />}
           {vue === "modules" && <EcranModules token={token} />}
           {vue === "enseignants" && <EcranEnseignants token={token} />}
+          {vue === "monitoring" && <EcranMonitoring token={token} />}
         </>
       )}
     </div>
