@@ -66,6 +66,7 @@ async def deposer_programme_officiel(
             (admin.id, classe_ref_id, matiere_id, titre, pays),
         )
         document_id = cur.fetchone()[0]
+        cur.execute("INSERT INTO documents_classes (document_id, classe_ref_id) VALUES (%s, %s)", (document_id, classe_ref_id))
 
     rag.ingerer_document(document_id, contenu)
 
@@ -73,10 +74,14 @@ async def deposer_programme_officiel(
         cur.execute(
             """
             SELECT d.id, d.type_document, d.pays, n.nom, m.nom, d.titre, d.nombre_pages, d.statut, d.erreur_traitement,
-                   (SELECT COUNT(*) FROM passages_documents p WHERE p.document_id = d.id), cr.nom
+                   (SELECT COUNT(*) FROM passages_documents p WHERE p.document_id = d.id),
+                   (SELECT string_agg(c2.nom, ', ' ORDER BY c2.ordre) FROM documents_classes dc
+                      JOIN classes_referentiel c2 ON c2.id = dc.classe_ref_id WHERE dc.document_id = d.id),
+                   (SELECT COALESCE(array_agg(dc.classe_ref_id::text), ARRAY[]::text[]) FROM documents_classes dc
+                      WHERE dc.document_id = d.id),
+                   d.matiere_id
             FROM documents_pedagogiques d
             LEFT JOIN niveaux n ON n.id = d.niveau_id
-            LEFT JOIN classes_referentiel cr ON cr.id = d.classe_ref_id
             LEFT JOIN matieres m ON m.id = d.matiere_id
             WHERE d.id = %s
             """,
@@ -84,8 +89,9 @@ async def deposer_programme_officiel(
         )
         row = cur.fetchone()
 
-    id_, type_doc, pays_doc, niveau, matiere, titre_, nb_pages, statut, erreur, nb_passages, classe_nom = row
-    return DocumentPedagogique(id=str(id_), type_document=type_doc, pays=pays_doc, classe=classe_nom, niveau=niveau, matiere=matiere,
+    id_, type_doc, pays_doc, niveau, matiere, titre_, nb_pages, statut, erreur, nb_passages, classe_nom, classes_ids, matiere_id_doc = row
+    return DocumentPedagogique(id=str(id_), type_document=type_doc, pays=pays_doc, classe=classe_nom, classes_ref_ids=list(classes_ids),
+                                 matiere_id=str(matiere_id_doc) if matiere_id_doc else None, niveau=niveau, matiere=matiere,
                                  titre=titre_, nombre_pages=nb_pages, statut=statut,
                                  erreur_traitement=erreur, nombre_passages=nb_passages)
 
@@ -96,19 +102,24 @@ def lister_programmes_officiels(admin: AdminPlateformeConnecte = Depends(get_adm
         cur.execute(
             """
             SELECT d.id, d.type_document, d.pays, n.nom, m.nom, d.titre, d.nombre_pages, d.statut, d.erreur_traitement,
-                   (SELECT COUNT(*) FROM passages_documents p WHERE p.document_id = d.id), cr.nom
+                   (SELECT COUNT(*) FROM passages_documents p WHERE p.document_id = d.id),
+                   (SELECT string_agg(c2.nom, ', ' ORDER BY c2.ordre) FROM documents_classes dc
+                      JOIN classes_referentiel c2 ON c2.id = dc.classe_ref_id WHERE dc.document_id = d.id),
+                   (SELECT COALESCE(array_agg(dc.classe_ref_id::text), ARRAY[]::text[]) FROM documents_classes dc
+                      WHERE dc.document_id = d.id),
+                   d.matiere_id
             FROM documents_pedagogiques d
             LEFT JOIN niveaux n ON n.id = d.niveau_id
-            LEFT JOIN classes_referentiel cr ON cr.id = d.classe_ref_id
             LEFT JOIN matieres m ON m.id = d.matiere_id
             WHERE d.type_document = 'programme_officiel'
             ORDER BY d.created_at DESC
             """
         )
         lignes = cur.fetchall()
-    return [DocumentPedagogique(id=str(id_), type_document=t, pays=pays_doc, classe=cl, niveau=n, matiere=m, titre=titre,
+    return [DocumentPedagogique(id=str(id_), type_document=t, pays=pays_doc, classe=cl, classes_ref_ids=list(cids),
+                                  matiere_id=str(mid) if mid else None, niveau=n, matiere=m, titre=titre,
                                   nombre_pages=np, statut=s, erreur_traitement=e, nombre_passages=npass)
-            for id_, t, pays_doc, n, m, titre, np, s, e, npass, cl in lignes]
+            for id_, t, pays_doc, n, m, titre, np, s, e, npass, cl, cids, mid in lignes]
 
 
 @router.delete("/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -207,6 +218,8 @@ def importer_documents_en_masse(payload: DemandeImportDocuments, admin: AdminPla
                     (admin.id, matiere_id, classe_ref_id, ligne.titre, ligne.pays),
                 )
                 document_id = cur.fetchone()[0]
+                if classe_ref_id:
+                    cur.execute("INSERT INTO documents_classes (document_id, classe_ref_id) VALUES (%s, %s)", (document_id, classe_ref_id))
 
             rag.ingerer_document(document_id, contenu)
 

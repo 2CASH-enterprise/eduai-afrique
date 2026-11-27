@@ -121,7 +121,7 @@ CGU et politique de confidentialité à rédiger (mineurs, parents, IA, durées,
 
 ## 13. Découpage de livraison
 
-1. **Lot A — Référentiel et corpus** *(backend fait le 27/11, voir TODO 26)* : référentiel de classes par pays (la table `niveaux` étant propre à chaque établissement), classe sur les documents, formulaire avec matière/classe obligatoires, config pays×classe×matière, chapitres, classement des documents en place (sans ré-import).
+1. **Lot A — Référentiel et corpus** *(fait et déployé le 27/11, migrations 017 et 018, voir TODO 26)* : référentiel de classes par pays (la table `niveaux` étant propre à chaque établissement), classe sur les documents, formulaire avec matière/classe obligatoires, config pays×classe×matière, chapitres, classement des documents en place (sans ré-import).
 2. **Lot B — Moteur de dossier** : génération, contrôles, stockage mutualisé, page web de dossier, export PDF. *Sans WhatsApp.*
 3. **Lot C — Espace élève/parent web** : profils, appareils autorisés, saisie des réponses, correction auto, signalement.
 4. **Lot D — WhatsApp** (après HTTPS + réponse Meta) : webhook, parcours, liens à jeton, plafonds.

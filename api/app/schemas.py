@@ -552,7 +552,9 @@ class DocumentPedagogique(BaseModel):
     id: str
     type_document: str
     pays: str | None = None
-    classe: str | None = None  # libellé de la classe du référentiel (Oskar V2), si renseignée
+    classe: str | None = None  # libellé(s) des classes du référentiel (Oskar V2), séparés par des virgules
+    classes_ref_ids: list[str] = []
+    matiere_id: str | None = None
     niveau: str | None
     matiere: str | None
     titre: str
@@ -853,6 +855,10 @@ class Chapitre(BaseModel):
 class ModificationDocument(BaseModel):
     matiere_id: str | None = None
     classe_ref_id: str | None = None
+
+
+class ClassesDocument(BaseModel):
+    classes_ref_ids: list[str] = Field(min_length=1)
 
 
 class RapportClassementAuto(BaseModel):

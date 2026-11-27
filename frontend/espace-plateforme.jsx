@@ -160,6 +160,7 @@ function BarreNav({ vue, setVue, onDeconnexion }) {
   const items = [
     { id: "etablissements", label: "Établissements" },
     { id: "documents", label: "Documents" },
+    { id: "referentiel", label: "Référentiel" },
     { id: "bibliotheque", label: "Bibliothèque commune" },
     { id: "pays", label: "Pays" },
     { id: "modules", label: "Modules" },
@@ -528,8 +529,60 @@ function FormulaireImportMasse({ token, onImporte }) {
   );
 }
 
+function EditeurClassementDocument({ document: d, referentiel, token, onFini, onErreur }) {
+  const classesDuPays = (referentiel?.classes || []).filter((c) => c.pays === d.pays);
+  const [choisies, setChoisies] = useState(d.classes_ref_ids || []);
+  const [matiereId, setMatiereId] = useState(d.matiere_id || "");
+  const [envoi, setEnvoi] = useState(false);
+
+  function basculer(id) {
+    setChoisies((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  }
+
+  async function enregistrer() {
+    if (choisies.length === 0) { onErreur("Cochez au moins une classe."); return; }
+    setEnvoi(true);
+    try {
+      if (matiereId && matiereId !== d.matiere_id) {
+        await apiFetch(`/plateforme/documents/${d.id}`, { method: "PATCH", token, body: { matiere_id: matiereId } });
+      }
+      await apiFetch(`/plateforme/documents/${d.id}/classes`, { method: "PUT", token, body: { classes_ref_ids: choisies } });
+      onFini();
+    } catch (e) { onErreur(e.message); }
+    finally { setEnvoi(false); }
+  }
+
+  const styleChamp = { borderColor: C.ligne, backgroundColor: C.surface, color: C.encre };
+  return (
+    <div className="rounded-lg border px-3 py-3 mt-1 space-y-2.5" style={{ borderColor: C.ligne, backgroundColor: C.fond }}>
+      <select value={matiereId} onChange={(e) => setMatiereId(e.target.value)}
+        className="eduai-focus w-full rounded-lg px-3 py-2 text-xs outline-none border" style={styleChamp}>
+        <option value="">Matière…</option>
+        {(referentiel?.matieres || []).map((m) => <option key={m.id} value={m.id}>{m.nom}</option>)}
+      </select>
+      <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+        {classesDuPays.length === 0 && <p className="text-xs" style={{ color: C.encreAttenue }}>Aucune classe configurée pour {d.pays}.</p>}
+        {classesDuPays.map((c) => (
+          <label key={c.id} className="flex items-center gap-1.5 text-xs cursor-pointer" style={{ color: C.encre }}>
+            <input type="checkbox" checked={choisies.includes(c.id)} onChange={() => basculer(c.id)} />
+            {c.nom}
+          </label>
+        ))}
+      </div>
+      <div className="flex gap-2">
+        <button onClick={enregistrer} disabled={envoi} className="eduai-focus rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-60" style={{ backgroundColor: C.encre, color: C.surface }}>
+          {envoi ? <Loader2 size={12} className="eduai-spin" /> : "Enregistrer"}
+        </button>
+        <button onClick={() => onFini(false)} className="eduai-focus text-xs font-medium" style={{ color: C.encreDoux }}>Annuler</button>
+      </div>
+    </div>
+  );
+}
+
 function EcranDocuments({ token }) {
   const [documents, setDocuments] = useState([]);
+  const [referentiel, setReferentiel] = useState(null);
+  const [enEdition, setEnEdition] = useState(null);
   const [chargement, setChargement] = useState(true);
   const [erreur, setErreur] = useState(null);
 
@@ -539,6 +592,9 @@ function EcranDocuments({ token }) {
   }, [token]);
 
   useEffect(() => { charger(); }, [charger]);
+  useEffect(() => {
+    apiFetch("/plateforme/referentiel", { token }).then(setReferentiel).catch(() => {});
+  }, [token]);
 
   const [rapportClassement, setRapportClassement] = useState(null);
 
@@ -592,7 +648,8 @@ function EcranDocuments({ token }) {
         {chargement ? <Chargement /> : (
           <div className="space-y-2 mt-5">
             {documents.map((d) => (
-              <div key={d.id} className="flex items-center justify-between rounded-lg border px-3 py-2.5" style={{ borderColor: C.ligne }}>
+              <div key={d.id}>
+              <div className="flex items-center justify-between rounded-lg border px-3 py-2.5" style={{ borderColor: C.ligne }}>
                 <div className="flex items-center gap-2.5 min-w-0">
                   <FileText size={15} color={C.encreAttenue} className="flex-shrink-0" />
                   <div className="min-w-0">
@@ -605,17 +662,231 @@ function EcranDocuments({ token }) {
                   </div>
                 </div>
                 <div className="flex items-center gap-3 flex-shrink-0">
+                  <button onClick={() => setEnEdition(enEdition === d.id ? null : d.id)} className="eduai-focus text-xs font-medium" style={{ color: C.accentFonce }}>
+                    Classer
+                  </button>
                   <BadgeStatutDocument statut={d.statut} />
                   <button onClick={() => supprimer(d.id)} className="eduai-focus" aria-label="Supprimer" style={{ color: C.encreAttenue }}>
                     <Trash2 size={14} />
                   </button>
                 </div>
               </div>
+              {enEdition === d.id && (
+                <EditeurClassementDocument document={d} referentiel={referentiel} token={token}
+                  onErreur={setErreur}
+                  onFini={(recharger = true) => { setEnEdition(null); if (recharger) charger(); }} />
+              )}
+              </div>
             ))}
             {documents.length === 0 && <p className="text-sm text-center py-6" style={{ color: C.encreAttenue }}>Aucun programme officiel déposé pour l'instant.</p>}
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  Écran : Référentiel scolaire (grille des matières + chapitres)     */
+/* ------------------------------------------------------------------ */
+
+function GrilleClasse({ classe, lignes, matieres, token, onChange, onErreur }) {
+  const [matiereId, setMatiereId] = useState("");
+  const [rang, setRang] = useState("");
+  const dejaPresentes = lignes.map((l) => l.matiere_id);
+  const styleChamp = { borderColor: C.ligne, backgroundColor: C.surface, color: C.encre };
+
+  async function appliquer(corps) {
+    onErreur(null);
+    try {
+      await apiFetch("/plateforme/config-matieres", { method: "PUT", token, body: corps });
+      onChange();
+    } catch (e) { onErreur(e.message); }
+  }
+
+  async function retirer(ligne) {
+    onErreur(null);
+    try {
+      await apiFetch(`/plateforme/config-matieres/${ligne.classe_ref_id}/${ligne.matiere_id}`, { method: "DELETE", token });
+      onChange();
+    } catch (e) { onErreur(e.message); }
+  }
+
+  async function ajouter(e) {
+    e.preventDefault();
+    if (!matiereId || !rang) { onErreur("Choisissez une matière et un rang (1 à 5)."); return; }
+    await appliquer({ classe_ref_id: classe.id, matiere_id: matiereId, rang_priorite: Number(rang), actif: true });
+    setMatiereId(""); setRang("");
+  }
+
+  return (
+    <div className="rounded-lg border px-3.5 py-3" style={{ borderColor: C.ligne }}>
+      <p className="text-sm font-semibold mb-2" style={{ color: C.encre }}>{classe.nom}</p>
+      <div className="space-y-1.5">
+        {lignes.map((l) => (
+          <div key={l.matiere_id} className="flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="eduai-mono w-4 text-center" style={{ color: C.encreAttenue }}>{l.rang_priorite}</span>
+              <span className="truncate" style={{ color: l.actif ? C.encre : C.encreAttenue }}>{l.matiere_nom}</span>
+              <span className="rounded-full px-2 py-0.5 text-[10px] font-medium flex-shrink-0"
+                style={l.programme_disponible ? { backgroundColor: C.vertFond, color: C.vert } : { backgroundColor: C.ambreFond, color: C.ambre }}>
+                {l.programme_disponible ? "Programme disponible" : "Programme manquant"}
+              </span>
+            </div>
+            <div className="flex items-center gap-3 flex-shrink-0">
+              <label className="flex items-center gap-1 cursor-pointer" style={{ color: C.encreDoux }}>
+                <input type="checkbox" checked={l.actif}
+                  onChange={() => appliquer({ classe_ref_id: l.classe_ref_id, matiere_id: l.matiere_id, rang_priorite: l.rang_priorite, actif: !l.actif })} />
+                Active
+              </label>
+              <button onClick={() => retirer(l)} className="eduai-focus" aria-label="Retirer de la grille" style={{ color: C.encreAttenue }}><Trash2 size={13} /></button>
+            </div>
+          </div>
+        ))}
+        {lignes.length === 0 && <p className="text-xs" style={{ color: C.encreAttenue }}>Aucune matière dans la grille de cette classe.</p>}
+      </div>
+      <form onSubmit={ajouter} className="flex items-center flex-wrap gap-2 mt-3">
+        <select value={matiereId} onChange={(e) => setMatiereId(e.target.value)} className="eduai-focus rounded-lg px-2 py-1.5 text-xs outline-none border" style={styleChamp}>
+          <option value="">Ajouter une matière…</option>
+          {matieres.filter((m) => !dejaPresentes.includes(m.id)).map((m) => <option key={m.id} value={m.id}>{m.nom}</option>)}
+        </select>
+        <select value={rang} onChange={(e) => setRang(e.target.value)} className="eduai-focus rounded-lg px-2 py-1.5 text-xs outline-none border" style={styleChamp}>
+          <option value="">Rang…</option>
+          {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}
+        </select>
+        <button type="submit" className="eduai-focus text-xs font-medium" style={{ color: C.accentFonce }}>Ajouter</button>
+      </form>
+      <p className="text-[11px] mt-2" style={{ color: C.encreAttenue }}>
+        Un rang déjà pris par une autre matière : elle l'échange (si la matière est déjà dans la grille) ; sinon libérez d'abord le rang.
+      </p>
+    </div>
+  );
+}
+
+function PanneauChapitres({ referentiel, pays, token, onErreur }) {
+  const classes = referentiel.classes.filter((c) => c.pays === pays);
+  const [classeId, setClasseId] = useState("");
+  const [matiereId, setMatiereId] = useState("");
+  const [chapitres, setChapitres] = useState([]);
+  const [texte, setTexte] = useState("");
+  const [envoi, setEnvoi] = useState(false);
+  const styleChamp = { borderColor: C.ligne, backgroundColor: C.surface, color: C.encre };
+
+  const charger = useCallback(() => {
+    if (!classeId || !matiereId) { setChapitres([]); return; }
+    apiFetch("/plateforme/chapitres", { token, params: { classe_ref_id: classeId, matiere_id: matiereId } })
+      .then(setChapitres).catch((e) => onErreur(e.message));
+  }, [classeId, matiereId, token, onErreur]);
+
+  useEffect(() => { charger(); }, [charger]);
+  useEffect(() => { setClasseId(""); setChapitres([]); }, [pays]);
+
+  async function ajouter(e) {
+    e.preventDefault();
+    const titres = texte.split("\n").map((t) => t.trim()).filter(Boolean);
+    if (titres.length === 0) return;
+    setEnvoi(true); onErreur(null);
+    try {
+      const liste = await apiFetch("/plateforme/chapitres/import", {
+        method: "POST", token, body: { classe_ref_id: classeId, matiere_id: matiereId, chapitres: titres.map((titre) => ({ titre })) },
+      });
+      setChapitres(liste); setTexte("");
+    } catch (err) { onErreur(err.message); }
+    finally { setEnvoi(false); }
+  }
+
+  async function supprimer(id) {
+    try {
+      await apiFetch(`/plateforme/chapitres/${id}`, { method: "DELETE", token });
+      setChapitres((prev) => prev.filter((c) => c.id !== id));
+    } catch (err) { onErreur(err.message); }
+  }
+
+  return (
+    <div className="rounded-2xl p-6 border mt-6" style={{ backgroundColor: C.surface, boxShadow: C.surfaceOmbre, borderColor: C.ligne }}>
+      <h2 className="eduai-display text-lg mb-1" style={{ color: C.encre }}>Chapitres</h2>
+      <p className="text-xs mb-4" style={{ color: C.encreDoux }}>
+        Liste proposée aux parents et aux élèves. À saisir et relire par une personne, d'après le programme officiel (un chapitre par ligne).
+      </p>
+      <div className="flex flex-wrap gap-2 mb-3">
+        <select value={classeId} onChange={(e) => setClasseId(e.target.value)} className="eduai-focus rounded-lg px-3 py-2 text-xs outline-none border" style={styleChamp}>
+          <option value="">Classe…</option>
+          {classes.map((c) => <option key={c.id} value={c.id}>{c.nom}</option>)}
+        </select>
+        <select value={matiereId} onChange={(e) => setMatiereId(e.target.value)} className="eduai-focus rounded-lg px-3 py-2 text-xs outline-none border" style={styleChamp}>
+          <option value="">Matière…</option>
+          {referentiel.matieres.map((m) => <option key={m.id} value={m.id}>{m.nom}</option>)}
+        </select>
+      </div>
+      {classeId && matiereId && (
+        <>
+          <div className="space-y-1 mb-3">
+            {chapitres.map((c) => (
+              <div key={c.id} className="flex items-center justify-between rounded-lg border px-3 py-1.5 text-xs" style={{ borderColor: C.ligne, color: C.encre }}>
+                <span><span className="eduai-mono mr-2" style={{ color: C.encreAttenue }}>{c.ordre}.</span>{c.titre}</span>
+                <button onClick={() => supprimer(c.id)} className="eduai-focus" aria-label="Supprimer" style={{ color: C.encreAttenue }}><Trash2 size={13} /></button>
+              </div>
+            ))}
+            {chapitres.length === 0 && <p className="text-xs" style={{ color: C.encreAttenue }}>Aucun chapitre pour l'instant.</p>}
+          </div>
+          <form onSubmit={ajouter} className="space-y-2">
+            <textarea value={texte} onChange={(e) => setTexte(e.target.value)} rows={4} placeholder={"Les équations du premier degré\nLe théorème de Thalès"}
+              className="eduai-focus w-full rounded-lg px-3 py-2 text-xs outline-none border" style={styleChamp} />
+            <button type="submit" disabled={envoi} className="eduai-focus rounded-lg px-3.5 py-2 text-xs font-semibold disabled:opacity-60" style={{ backgroundColor: C.encre, color: C.surface }}>
+              {envoi ? <Loader2 size={12} className="eduai-spin" /> : "Ajouter les chapitres"}
+            </button>
+          </form>
+        </>
+      )}
+    </div>
+  );
+}
+
+function EcranReferentiel({ token }) {
+  const [referentiel, setReferentiel] = useState(null);
+  const [pays, setPays] = useState("");
+  const [erreur, setErreur] = useState(null);
+
+  const charger = useCallback(() => {
+    apiFetch("/plateforme/referentiel", { token })
+      .then((r) => { setReferentiel(r); setPays((p) => p || (r.classes[0] ? r.classes[0].pays : "")); })
+      .catch((e) => setErreur(e.message));
+  }, [token]);
+
+  useEffect(() => { charger(); }, [charger]);
+
+  if (!referentiel) return <div className="max-w-3xl mx-auto px-4 sm:px-8 py-10"><BandeauErreur message={erreur} /><Chargement /></div>;
+
+  const paysListe = [...new Set(referentiel.classes.map((c) => c.pays))];
+  const classes = referentiel.classes.filter((c) => c.pays === pays);
+
+  return (
+    <div className="max-w-3xl mx-auto px-4 sm:px-8 py-10 eduai-fade-in">
+      <h1 className="eduai-display text-3xl mb-2" style={{ color: C.encre }}>Référentiel</h1>
+      <p className="text-sm mb-6" style={{ color: C.encreDoux }}>
+        Matières proposées par classe, avec leur priorité (1 à 5). Une matière n'est offerte aux familles que si elle est active
+        <strong> et</strong> si un programme officiel indexé existe pour cette classe.
+      </p>
+      <BandeauErreur message={erreur} />
+
+      <div className="flex flex-wrap gap-2 mb-4">
+        {paysListe.map((p) => (
+          <button key={p} onClick={() => setPays(p)} className="eduai-focus rounded-full px-3 py-1 text-xs font-medium border"
+            style={p === pays ? { backgroundColor: C.encre, color: C.surface, borderColor: C.encre } : { backgroundColor: C.surface, color: C.encre, borderColor: C.ligne }}>
+            {p}
+          </button>
+        ))}
+      </div>
+
+      <div className="rounded-2xl p-6 border space-y-3" style={{ backgroundColor: C.surface, boxShadow: C.surfaceOmbre, borderColor: C.ligne }}>
+        <h2 className="eduai-display text-lg" style={{ color: C.encre }}>Grille des matières — {pays}</h2>
+        {classes.map((c) => (
+          <GrilleClasse key={c.id} classe={c} matieres={referentiel.matieres} token={token} onChange={charger} onErreur={setErreur}
+            lignes={referentiel.config.filter((l) => l.classe_ref_id === c.id)} />
+        ))}
+      </div>
+
+      <PanneauChapitres referentiel={referentiel} pays={pays} token={token} onErreur={setErreur} />
     </div>
   );
 }
@@ -1028,6 +1299,7 @@ export default function App() {
           <BarreNav vue={vue} setVue={setVue} onDeconnexion={deconnecter} />
           {vue === "etablissements" && <EcranEtablissements token={token} />}
           {vue === "documents" && <EcranDocuments token={token} />}
+          {vue === "referentiel" && <EcranReferentiel token={token} />}
           {vue === "bibliotheque" && <EcranBibliotheque token={token} />}
           {vue === "pays" && <EcranPays token={token} />}
           {vue === "modules" && <EcranModules token={token} />}

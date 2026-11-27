@@ -134,6 +134,32 @@ r = client.patch("/plateforme/documents/00000000-0000-0000-0000-000000000000", j
 assert r.status_code == 404
 print("✅ OK\n")
 
+print("=== Un programme sur plusieurs classes ===")
+r = client.put(f"/plateforme/documents/{doc['id']}/classes", json={"classes_ref_ids": []}, headers=H)
+assert r.status_code == 422
+r = client.put(f"/plateforme/documents/{doc['id']}/classes", json={"classes_ref_ids": [classe["3e"], cameroun_classe["3e"]]}, headers=H)
+assert r.status_code == 422 and "Côte d'Ivoire" in r.json()["detail"], r.text
+r = client.put(f"/plateforme/documents/{doc['id']}/classes", json={"classes_ref_ids": ["00000000-0000-0000-0000-000000000000"]}, headers=H)
+assert r.status_code == 404
+r = client.put(f"/plateforme/documents/{doc['id']}/classes", json={"classes_ref_ids": [classe["3e"], classe["4e"], classe["5e"]]}, headers=H)
+assert r.status_code == 204, r.text
+liste_docs = {d["id"]: d for d in client.get("/plateforme/documents", headers=H).json()}
+assert liste_docs[doc["id"]]["classe"] == "5ème, 4ème, 3ème" and len(liste_docs[doc["id"]]["classes_ref_ids"]) == 3, liste_docs[doc["id"]]
+assert liste_docs[doc["id"]]["matiere_id"] == matiere["SVT"]
+offertes = {(m["classe_nom"], m["matiere_nom"]) for m in client.get("/plateforme/matieres-offertes", params={"pays": "Côte d'Ivoire"}, headers=H).json()}
+assert {("3ème", "SVT"), ("4ème", "SVT"), ("5ème", "SVT")} <= offertes and ("6ème", "SVT") not in offertes, offertes
+with conn.cursor() as c2:
+    pour_5e = rag.rechercher_passages_pertinents(c2, emb, classe_ref_id=classe["5e"], pays="Côte d'Ivoire", seuil_similarite=0.0)
+    pour_6e = rag.rechercher_passages_pertinents(c2, emb, classe_ref_id=classe["6e"], pays="Côte d'Ivoire", seuil_similarite=0.0)
+assert pour_5e and not pour_6e
+# un PATCH à classe unique remplace l'ensemble
+r = client.patch(f"/plateforme/documents/{doc['id']}", json={"classe_ref_id": classe["4e"]}, headers=H)
+assert r.status_code == 204
+assert len(client.get("/plateforme/documents", headers=H).json()[0]["classes_ref_ids"]) >= 1
+cur.execute("SELECT count(*) FROM documents_classes WHERE document_id = %s", (doc["id"],))
+assert cur.fetchone()[0] == 1
+print("✅ OK\n")
+
 print("=== Classement automatique par titre ===")
 for titre in ("TEST Programme Physique 4ème CI", "TEST Programme Philosophie Terminale A", "TEST Programme général sans classe"):
     cur.execute("INSERT INTO documents_pedagogiques (type_document, pays, titre, statut) VALUES ('programme_officiel', %s, %s, 'indexe')",
@@ -141,7 +167,7 @@ for titre in ("TEST Programme Physique 4ème CI", "TEST Programme Philosophie Te
 r = client.post("/plateforme/documents/classer-automatiquement", headers=H)
 assert r.status_code == 200
 rapport = r.json()
-assert rapport["nombre_classes"] >= 2 and "TEST Programme général sans classe" in rapport["sans_correspondance"], rapport
+assert rapport["nombre_classes"] >= 2 and "Côte d'Ivoire — TEST Programme général sans classe" in rapport["sans_correspondance"], rapport
 cur.execute("SELECT cr.code FROM documents_pedagogiques d JOIN classes_referentiel cr ON cr.id = d.classe_ref_id "
             "WHERE d.titre = 'TEST Programme Philosophie Terminale A'")
 assert cur.fetchone()[0] == "tle"

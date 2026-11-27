@@ -268,7 +268,7 @@ Découpage en lots : A référentiel et corpus · B moteur de dossier (sans
 WhatsApp) · C espace élève/parent web · D WhatsApp (après HTTPS et réponse
 Meta) · E correction photo, remédiation, bilan parent, Mobile Money, pilote.
 
-**Lot A — ✅ FAIT le 27/11 (backend + écran Documents)**
+**Lot A — ✅ FAIT le 27/11 (backend, écrans Documents et Référentiel) ; déployé en production le 27/11 (migration 017)**
 - Migration 017 : `classes_referentiel` (par pays, codes génériques 6e…tle,
   séries du lycée à confirmer pays par pays), `documents_pedagogiques.
   classe_ref_id`, `config_matieres_pays` (rang 1-5, actif), `chapitres`,
@@ -289,10 +289,26 @@ Meta) · E correction photo, remédiation, bilan parent, Mobile Money, pilote.
   des titres non reconnus (dont le document ivoirien sans matière).
 - Pas besoin de ré-importer les 88 programmes : on les classe en place.
 
+**Complément du lot A (27/11, soir) — migration 018**
+- Classes du Sénégal (nécessaires pour classer les 14 programmes déjà importés).
+- Un programme peut couvrir **plusieurs classes** (`documents_classes`, route
+  `PUT /plateforme/documents/{id}/classes`) : ex. le PDF de mathématiques du
+  Cameroun (6e, 5e, 4e, 3e). La vue des matières offertes et le filtre RAG s'appuient dessus.
+- Écran Documents : bouton « Classer » par document (matière + classes) ; le
+  rapport de classement automatique indique le pays.
+- Nouvel écran **Référentiel** : grille des matières par classe (rang, active,
+  programme disponible/manquant) et saisie des chapitres.
+
 **Reste du lot A (non fait)**
-- Écran Admin pour la grille et les chapitres (l'API existe).
-- Extraction automatique des chapitres depuis les programmes indexés.
-- Corpus Cameroun (dépôt manuel).
+- Extraction automatique des chapitres depuis les programmes indexés
+  (aujourd'hui : saisie manuelle relue par une personne).
+- Corpus Cameroun : dépôt manuel de tous les programmes (seules les maths sont déposées).
+- Programmes manquants côté Côte d'Ivoire : Technologie (6e, 5e), Anglais (2nde, 1ère).
+- Document « Programme Sciences Physiques SN » (Sénégal) : classe à renseigner.
+
+**Incident du 27/11** : la clé Mistral du serveur était invalide (401), ce qui
+faisait échouer toute indexation ; clé remplacée. Les migrations 017 et suivantes
+se lancent avec le compte `postgres` (propriétaire des tables), pas `eduai_app`.
 
 **Constat à vérifier (module Enseignant, non modifié)** : pour une classe
 d'établissement, la recherche RAG filtre sur `niveau_id` (propre à

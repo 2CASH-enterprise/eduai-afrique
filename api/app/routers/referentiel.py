@@ -10,7 +10,7 @@ from ..db import get_cursor
 from ..deps import get_admin_plateforme_connecte
 from ..schemas import (AdminPlateformeConnecte, Referentiel, ClasseReferentiel, MatiereRef,
                         ConfigMatierePays, ModificationConfigMatiere, MatiereOfferte,
-                        Chapitre, ImportChapitres, ModificationDocument, RapportClassementAuto)
+                        Chapitre, ImportChapitres, ModificationDocument, ClassesDocument, RapportClassementAuto)
 
 router = APIRouter(prefix="/plateforme", tags=["referentiel"])
 
@@ -53,8 +53,9 @@ def lire_referentiel(pays: str | None = None,
             SELECT c.pays, c.classe_ref_id, cr.nom, c.matiere_id, m.nom, c.rang_priorite, c.actif,
                    EXISTS (
                        SELECT 1 FROM documents_pedagogiques d
+                       JOIN documents_classes dc ON dc.document_id = d.id
                        WHERE d.type_document = 'programme_officiel' AND d.statut = 'indexe'
-                         AND d.pays = c.pays AND d.classe_ref_id = c.classe_ref_id AND d.matiere_id = c.matiere_id
+                         AND d.pays = c.pays AND dc.classe_ref_id = c.classe_ref_id AND d.matiere_id = c.matiere_id
                    )
             FROM config_matieres_pays c
             JOIN classes_referentiel cr ON cr.id = c.classe_ref_id
@@ -236,11 +237,39 @@ def classer_document(document_id: str, payload: ModificationDocument,
             if c[0] != pays_doc:
                 raise HTTPException(status_code=422, detail=f"Cette classe appartient à {c[0]}, le document à {pays_doc}")
             cur.execute("UPDATE documents_pedagogiques SET classe_ref_id = %s WHERE id = %s", (payload.classe_ref_id, document_id))
+            # Une seule classe demandée : elle remplace l'ensemble des classes du document.
+            cur.execute("DELETE FROM documents_classes WHERE document_id = %s", (document_id,))
+            cur.execute("INSERT INTO documents_classes (document_id, classe_ref_id) VALUES (%s, %s)", (document_id, payload.classe_ref_id))
         if payload.matiere_id is not None:
             cur.execute("SELECT 1 FROM matieres WHERE id = %s", (payload.matiere_id,))
             if cur.fetchone() is None:
                 raise HTTPException(status_code=404, detail="Matière inconnue")
             cur.execute("UPDATE documents_pedagogiques SET matiere_id = %s WHERE id = %s", (payload.matiere_id, document_id))
+
+
+@router.put("/documents/{document_id}/classes", status_code=status.HTTP_204_NO_CONTENT)
+def definir_classes_document(document_id: str, payload: ClassesDocument,
+                               admin: AdminPlateformeConnecte = Depends(get_admin_plateforme_connecte)):
+    """Rattache un programme à une ou plusieurs classes du même pays (ex : un
+    PDF couvrant la 6ème, 5ème, 4ème et 3ème). Remplace l'ensemble précédent ;
+    la première classe de la liste devient la classe principale. Ne ré-indexe rien."""
+    ids = list(dict.fromkeys(payload.classes_ref_ids))
+    with get_cursor(commit=True) as cur:
+        cur.execute("SELECT pays FROM documents_pedagogiques WHERE id = %s AND type_document = 'programme_officiel'", (document_id,))
+        row = cur.fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Document introuvable")
+        cur.execute("SELECT id, pays FROM classes_referentiel WHERE id = ANY(%s::uuid[])", (ids,))
+        trouvees = {str(i): p for i, p in cur.fetchall()}
+        if len(trouvees) != len(ids):
+            raise HTTPException(status_code=404, detail="Une des classes est inconnue")
+        autres = {p for p in trouvees.values() if p != row[0]}
+        if autres:
+            raise HTTPException(status_code=422, detail=f"Les classes doivent appartenir à {row[0]} (reçu : {', '.join(sorted(autres))})")
+        cur.execute("DELETE FROM documents_classes WHERE document_id = %s", (document_id,))
+        for cid in ids:
+            cur.execute("INSERT INTO documents_classes (document_id, classe_ref_id) VALUES (%s, %s)", (document_id, cid))
+        cur.execute("UPDATE documents_pedagogiques SET classe_ref_id = %s WHERE id = %s", (ids[0], document_id))
 
 
 @router.post("/documents/classer-automatiquement", response_model=RapportClassementAuto)
@@ -252,7 +281,8 @@ def classer_automatiquement(admin: AdminPlateformeConnecte = Depends(get_admin_p
     nombre = 0
     with get_cursor(commit=True) as cur:
         cur.execute("SELECT id, titre, pays FROM documents_pedagogiques "
-                    "WHERE type_document = 'programme_officiel' AND classe_ref_id IS NULL ORDER BY created_at")
+                    "WHERE type_document = 'programme_officiel' AND NOT EXISTS "
+                    "(SELECT 1 FROM documents_classes dc WHERE dc.document_id = documents_pedagogiques.id) ORDER BY created_at")
         for doc_id, titre, pays in cur.fetchall():
             code = deviner_code_classe(titre)
             cible = None
@@ -260,8 +290,9 @@ def classer_automatiquement(admin: AdminPlateformeConnecte = Depends(get_admin_p
                 cur.execute("SELECT id FROM classes_referentiel WHERE pays = %s AND code = %s", (pays, code))
                 cible = cur.fetchone()
             if cible is None:
-                sans_correspondance.append(titre)
+                sans_correspondance.append(f"{pays} — {titre}")
                 continue
             cur.execute("UPDATE documents_pedagogiques SET classe_ref_id = %s WHERE id = %s", (cible[0], doc_id))
+            cur.execute("INSERT INTO documents_classes (document_id, classe_ref_id) VALUES (%s, %s) ON CONFLICT DO NOTHING", (doc_id, cible[0]))
             nombre += 1
     return RapportClassementAuto(nombre_classes=nombre, sans_correspondance=sans_correspondance)

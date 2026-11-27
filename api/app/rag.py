@@ -263,7 +263,8 @@ def rechercher_passages_pertinents(cur, requete_embedding: list[float],
         WHERE d.statut = 'indexe'
           AND (%s::uuid IS NULL OR d.niveau_id = %s::uuid)
           AND (%s::uuid IS NULL OR d.matiere_id = %s::uuid)
-          AND (%s::uuid IS NULL OR d.classe_ref_id = %s::uuid)
+          AND (%s::uuid IS NULL OR EXISTS (
+                SELECT 1 FROM documents_classes dc WHERE dc.document_id = d.id AND dc.classe_ref_id = %s::uuid))
           AND (
                 (d.etablissement_id IS NULL AND (%s::text IS NULL OR d.pays = %s::text))
                 OR (
